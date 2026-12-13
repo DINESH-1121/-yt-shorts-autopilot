@@ -280,19 +280,6 @@ function startUpload() {
     return;
   }
 
-  const validPatterns = [
-    /youtube\.com\/shorts\//,
-    /youtu\.be\//,
-    /youtube\.com\/watch\?/,
-    /instagram\.com\/(reel|reels|p)\//,
-    /instagram\.com\/stories\//,
-  ];
-
-  if (!validPatterns.some((p) => p.test(url))) {
-    showError('Please enter a valid YouTube Shorts or Instagram Reels URL');
-    return;
-  }
-
   const title = document.getElementById('video-title').value.trim();
   const description = document.getElementById('video-desc').value.trim();
   const privacy = document.getElementById('video-privacy').value;
@@ -357,7 +344,13 @@ function startUpload() {
           }
         } else {
           if (resultHeading) resultHeading.textContent = 'Uploaded Successfully!';
-          if (resultSubtitle) resultSubtitle.textContent = 'Your short is now live on your YouTube channel';
+          if (resultSubtitle) {
+            resultSubtitle.textContent = data.privacy === 'private'
+              ? 'Your short is private on YouTube.'
+              : data.privacy === 'unlisted'
+                ? 'Your short is unlisted on YouTube.'
+                : 'Your short is public on YouTube.';
+          }
           if (scheduleBadge) scheduleBadge.classList.add('hidden');
         }
 
@@ -805,24 +798,65 @@ function startCountdownTicker() {
   }, 10000);
 }
 
+function renderAutoPilotStatus() {
+  const isEnabled = !!autopilotConfig.enabled;
+  autopilotToggle.checked = isEnabled;
+  toggleLabel.textContent = isEnabled ? 'ON' : 'OFF';
+  toggleLabel.classList.toggle('active', isEnabled);
+  autopilotIndicator.textContent = isEnabled ? 'ACTIVE' : 'OFF';
+  autopilotIndicator.className = isEnabled ? 'pill-badge pill-on' : 'pill-badge pill-off';
+  if (statAutopilotStatus) {
+    statAutopilotStatus.textContent = isEnabled ? 'Active (ON)' : 'Off';
+    statAutopilotStatus.style.color = isEnabled ? 'var(--success)' : 'inherit';
+  }
+}
+
+async function toggleAutoPilot(enabled) {
+  if (!autopilotConfig) {
+    autopilotToggle.checked = false;
+    return;
+  }
+  const previous = autopilotConfig.enabled;
+  autopilotToggle.disabled = true;
+  autopilotConfig.enabled = enabled;
+  const saved = await saveAutoPilotConfig();
+  if (!saved) autopilotConfig.enabled = previous;
+  renderAutoPilotStatus();
+  if (saved?.scheduleInfo) updateCadenceUIElements(saved.scheduleInfo);
+  autopilotToggle.disabled = false;
+}
+
+async function updateSettings(control) {
+  if (!autopilotConfig) return;
+  const fields = {
+    'auto-model': 'geminiModel',
+    'auto-niche': 'nicheFocus',
+    'auto-privacy': 'privacy',
+    'auto-trending': 'autoTrending',
+  };
+  const field = fields[control.id];
+  if (!field) return;
+
+  const previous = autopilotConfig[field];
+  const isCheckbox = control.type === 'checkbox';
+  control.disabled = true;
+  autopilotConfig[field] = isCheckbox ? control.checked : control.value;
+  if (!await saveAutoPilotConfig()) {
+    autopilotConfig[field] = previous;
+    if (isCheckbox) control.checked = previous !== false;
+    else control.value = previous;
+  }
+  control.disabled = false;
+  renderSources();
+}
+
 async function loadAutoPilotConfig() {
   try {
     const res = await fetch('/api/autopilot/config');
     const data = await res.json();
     autopilotConfig = data.config;
 
-    // Toggle & stats
-    const isEnabled = !!autopilotConfig.enabled;
-    autopilotToggle.checked = isEnabled;
-    toggleLabel.textContent = isEnabled ? 'ON' : 'OFF';
-    toggleLabel.classList.toggle('active', isEnabled);
-
-    autopilotIndicator.textContent = isEnabled ? 'ACTIVE' : 'OFF';
-    autopilotIndicator.className = isEnabled ? 'pill-badge pill-on' : 'pill-badge pill-off';
-    if (statAutopilotStatus) {
-      statAutopilotStatus.textContent = isEnabled ? 'Active (ON)' : 'Off';
-      statAutopilotStatus.style.color = isEnabled ? 'var(--success)' : 'inherit';
-    }
+    renderAutoPilotStatus();
 
     // Model selection + gateway health (single fetch, reused for both)
     const activeModel = autopilotConfig.geminiModel || 'opencode/glm-5.3-flash-free';
@@ -904,6 +938,7 @@ async function loadAutoPilotConfig() {
     const topazResolution = document.getElementById('topaz-resolution');
     const topazCliPath = document.getElementById('topaz-cli-path');
     const topazArgs = document.getElementById('topaz-args');
+    document.getElementById('topaz-card')?.classList.toggle('hidden', !data.paidServicesEnabled);
 
     if (topazEnable) topazEnable.checked = !!autopilotConfig.enableTopazEnhancement;
     if (topazModel) topazModel.value = autopilotConfig.topazModel || 'auto';
@@ -911,7 +946,7 @@ async function loadAutoPilotConfig() {
     if (topazCliPath) topazCliPath.value = autopilotConfig.topazCliPath || '';
     if (topazArgs) topazArgs.value = autopilotConfig.topazArgsTemplate || '';
 
-    checkSystemAppsStatus();
+    if (data.paidServicesEnabled) checkSystemAppsStatus();
 
     renderSources();
   } catch (err) {
@@ -938,7 +973,9 @@ function renderSources() {
   sourcesList.innerHTML = '';
 
   if (autopilotConfig.sources.length === 0) {
-    sourcesList.innerHTML = '<div class="empty-state">No custom sources added. Dynamic trending topics will be used automatically.</div>';
+    sourcesList.innerHTML = autopilotConfig.autoTrending !== false
+      ? '<div class="empty-state">AutoPilot finds videos on Instagram, X, and Facebook without source links.</div>'
+      : '<div class="empty-state">Turn on automatic discovery or add a topic or video link.</div>';
     updateSourcesTotalPill();
     return;
   }
@@ -995,16 +1032,24 @@ async function addSource() {
   const val = input.value.trim();
 
   if (!val) {
-    alert('Please enter a channel URL or search keyword');
+    alert('Please enter a video URL or search keyword');
     return;
   }
 
   if (!autopilotConfig.sources) autopilotConfig.sources = [];
 
   let name = val;
-  if (type === 'channel' && val.includes('@')) {
-    const match = val.match(/@([^/]+)/);
-    name = match ? `@${match[1]}` : val;
+  if (type === 'channel') {
+    const atMatch = val.match(/@([^/?#]+)/);
+    const xMatch = val.match(/(?:x|twitter)\.com\/([A-Za-z0-9_]+)/i);
+    const igMatch = val.match(/instagram\.com\/explore\/tags\/([^/?#]+)/i);
+    if (atMatch) {
+      name = `@${atMatch[1]}`;
+    } else if (igMatch) {
+      name = `#${igMatch[1]}`;
+    } else if (xMatch && xMatch[1] !== 'i') {
+      name = `@${xMatch[1]}`;
+    }
   }
 
   const percentage = Math.max(1, Math.min(100, parseInt(pctInput?.value || 25, 10) || 25));
@@ -1028,13 +1073,18 @@ async function deleteSource(idx) {
 
 async function saveAutoPilotConfig() {
   try {
-    await fetch('/api/autopilot/config', {
+    const response = await fetch('/api/autopilot/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(autopilotConfig)
     });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'The server could not save your settings.');
+    return data;
   } catch (err) {
     console.error('Failed to save config:', err);
+    addTerminalLog(`Could not save AutoPilot settings. ${err.message}`);
+    return null;
   }
 }
 

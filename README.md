@@ -11,7 +11,7 @@ An enterprise-grade, fully autonomous YouTube Shorts curation, formatting, and p
   * Native multimodal AI: handles both visual keyframe quality checks and high-CTR title & description generation.
   * Generates high-CTR viral titles and rich SEO descriptions at high throughput with **zero external rate limits, zero quotas, and zero API costs**.
   * Built-in automatic background lifecycle manager (`ensureMLXServer`) that spins up the local OpenAI-compatible HTTP daemon on demand.
-  * Cloud fallback to **Google Gemini** (`gemini-3.8-flash`) if MLX is unavailable.
+  * Falls back to OpenCode free models when local MLX is unavailable. Metered services are disabled by default.
 * **🎵 Beat-Sync Phonk Audio & Dialogue Ducking Pipeline**:
   * Automatically mixes Brazilian Phonk and high-energy drift phonk (e.g., `MONTAGEM ALQUIMIA`) with raw video audio.
   * **Intelligent Dialogue Ducking**: Prioritizes dialogue and punchy sound effects at 18% ducking volume while keeping phonk bass lines at full 100% prominence.
@@ -32,7 +32,7 @@ An enterprise-grade, fully autonomous YouTube Shorts curation, formatting, and p
   * End cards are disabled by default (`enableEndCard: false`) to ensure uninterrupted, seamless loop transitions.
   * Infinite loops incentivize repeat views, driving Average Percentage Viewed (APV) well over 100%—a critical algorithmic signal for Shorts feed recommendation velocity.
 * **🚫 Strict Anti-Repetition Duplicate Prevention**:
-  * Multi-layer canonical ID extraction engine supporting YouTube Shorts (`/shorts/`), regular videos (`/watch?v=`), short links (`youtu.be/`), and Instagram Reels (`/reel/`).
+  * Canonical video ID matching for Instagram, X (Twitter), Facebook, and YouTube links.
   * **Zero Double Downloads**: Pre-filters duplicate videos across 4 independent gates: scanner intake, candidate queueing, pre-download validation, and manual upload submission.
   * Persistent tracking (`history.json`) permanently retains canonical IDs across thousands of uploads.
 * **📅 Strict 8-Hour Auto-Scheduling & Queue System**:
@@ -76,8 +76,8 @@ An enterprise-grade, fully autonomous YouTube Shorts curation, formatting, and p
 └──────────────────┘       └──────────────────────┘       └──────────────────────┘
 ```
 
-1. **Source Discovery**: Ingests candidate shorts via configured keywords, channel handles, and dynamic trending search pools, filtered strictly within the 12s–58s sweet spot.
-2. **Duplicate Filtering**: Canonical 11-character video IDs are checked against `history.json`. Any previously downloaded or uploaded video is immediately discarded.
+1. **Source Discovery**: Scans configured URLs and searches public web results for Instagram, X, and Facebook videos. AutoPilot filters candidates to 12–58 seconds.
+2. **Duplicate Filtering**: Candidate video IDs and source URLs are checked against `history.json` for previous uploads or permanent rejections.
 3. **AI Quality Verification**: Evaluates raw video keyframes against slop and competitor promos *prior* to expensive rendering steps.
 4. **Beat-Sync Phonk Mixing**: Generates punchy Brazilian Phonk backing tracks with 18% dialogue ducking and BPM beat alignment.
 5. **Hardware Transcoding & Hash Evasion**: Transcodes to 9:16 vertical format with ambient blur, color shift, 1.03x speed shift, and EBU R128 (-14 LUFS) loudness normalization in seamless looping mode.
@@ -125,7 +125,7 @@ The AI gateway ([`lib/aiClient.js`](lib/aiClient.js)) connects directly to Apple
 * **High-Performance Intelligence**: Qwen 3.5 9B on Metal GPU for rapid viral metadata generation and visual content compliance.
 * **Instant Structured JSON**: Automatically configures `enable_thinking: false` in the MLX chat template, producing direct JSON without reasoning token latency.
 * **Automated Daemon**: Node automatically launches the server on port `8080` if not already running.
-* **Cloud Fallback**: Automatically cascades to Google Gemini (`gemini-3.8-flash`) if MLX is unreachable or explicitly disabled.
+* **Free fallback**: OpenCode free models can handle requests when MLX is unavailable. The existing local checks cover AutoPilot when model calls fail.
 
 ### Useful MLX Commands
 ```bash
@@ -163,6 +163,9 @@ node test-endcard-formatter.js
 
 # 6. Generate a full 10-second validation sample Short (NO YouTube upload):
 node scripts/generate_sample_validation_short.js 10
+
+# 7. Test social URL handling, scanning, and download paths with local fixtures:
+npm run test:social
 ```
 
 > [!NOTE]
@@ -223,13 +226,13 @@ USE_MLX=true
 MLX_MODEL=mlx-community/Qwen3.5-9B-MLX-4bit
 MLX_BASE_URL=http://127.0.0.1:8080
 
-# Cloud Fallback (Optional)
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.8-flash
-DISABLE_OPENCODE=true
+# Local AI with a free OpenCode fallback
+AI_PROVIDER=mlx
+DISABLE_OPENCODE=false
+ALLOW_PAID_SERVICES=false
 
-# YouTube Bot Bypass & Cookie Authentication
-YTDLP_COOKIES=cookies.txt
+# Source video authentication (optional)
+# YTDLP_COOKIES=/absolute/path/to/cookies.txt
 # Alternatively: YTDLP_COOKIES_FROM_BROWSER=chrome
 
 # Animated Watermark Overlay (Viral Pirata One Style)
@@ -243,9 +246,9 @@ ENABLE_END_CARD=false
 ENDCARD_PATH=assets/End Cards Shorts.mp4
 ```
 
-> [!TIP]
-> **Bypassing YouTube "Sign in to confirm you're not a bot" checks**:
-> Export your logged-in YouTube session cookies using a browser extension (such as *Get cookies.txt LOCALLY*) and save it as `cookies.txt` in the root folder, or set `YTDLP_COOKIES_FROM_BROWSER=chrome` in `.env`.
+For posts that require sign-in, configure `YTDLP_COOKIES_FROM_BROWSER` with a browser profile that can view the source, or set `YTDLP_COOKIES` to an exported Netscape cookie file. YouTube publishing uses the separate **Connect YouTube** OAuth flow.
+
+If the existing cookie file only covers YouTube, sign in to Instagram, X, and Facebook in Chrome and set `YTDLP_SOCIAL_COOKIES_FROM_BROWSER=chrome`. This uses that browser for those three sites and keeps your shared cookie settings for YouTube source downloads.
 
 ### 5. Set Up Google Cloud OAuth
 1. Visit the [Google Cloud Console](https://console.cloud.google.com/) and create a project.
@@ -265,7 +268,21 @@ npm start
 * Visit [http://localhost:3000](http://localhost:3000) in your browser.
 * Click **Connect YouTube** to link your channel.
 * Configure your AutoPilot schedule, percentage weights, and topic sources.
-* Click **Save & Run Cycle** or let the automated cron handle publishing hands-free.
+* Click **Run Auto-Pilot Now** to start a cycle immediately, or enable AutoPilot to run it on your schedule.
+
+### Publish a video from Instagram, X, or Facebook
+
+1. Connect your YouTube account in the dashboard.
+2. Paste an Instagram Reel or video post, an X post with video, or a Facebook Reel, Watch, or share link into **Video link**.
+3. Choose the YouTube visibility and submit the upload. The existing Shorts editor processes the download before publishing.
+
+To automate this, turn on **AutoPilot** and leave **Automatically find videos on Instagram, X, and Facebook** checked. AutoPilot searches for videos on each scheduled run and uses your content strategy when there are no custom sources. Topic keywords and video links are optional.
+
+AutoPilot uses Exa's keyless search and falls back to public DuckDuckGo and Bing results. These providers only find indexed posts and can rate-limit automated searches. yt-dlp uses the cookie settings above only when reading or downloading source posts. [Exa keyless search](https://exa.ai/mcp)
+
+The default pipeline uses local FFmpeg for enhancement and leaves metered Gemini and licensed Topaz off. YouTube publishing uses your connected account and the YouTube Data API quota.
+
+Availability of profile, hashtag, and page feeds depends on the installed yt-dlp extractors. Use individual video links when a feed fails. Repost videos you own or have permission to publish.
 
 ### Development Mode (Auto-Reload)
 ```bash
