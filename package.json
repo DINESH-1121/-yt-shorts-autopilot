@@ -1,11 +1,12 @@
 {
   "name": "yt-shorts-uploader",
   "version": "1.0.0",
-  "description": "Download YouTube Shorts / Instagram Reels and upload to your YouTube channel",
+  "description": "Download videos from X (Twitter), Instagram, and Facebook and upload to your YouTube channel",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "test:social": "node test-social-sources.js",
     "mlx:start": ".venv-mlx/bin/python -m mlx_lm server --model mlx-community/Qwen3.5-9B-MLX-4bit --port 8080 --chat-template-args '{\"enable_thinking\":false}'",
     "mlx:chat": ".venv-mlx/bin/python -m mlx_lm chat --model mlx-community/Qwen3.5-9B-MLX-4bit"
   },
