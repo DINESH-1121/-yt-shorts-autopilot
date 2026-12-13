@@ -116,6 +116,9 @@ assert.strictEqual(extractCanonicalId('https://www.instagram.com/reel/C9abcDEF/'
 assert.strictEqual(extractCanonicalId('https://www.facebook.com/watch/?v=555666777888'), '555666777888');
 assert.strictEqual(extractCanonicalId('https://fb.watch/abc123XYZ/'), 'abc123XYZ');
 assert.strictEqual(extractCanonicalId('https://instagr.am/p/C9abcDEF/'), 'C9abcDEF');
+assert.strictEqual(extractCanonicalId('https://www.youtube.com/watch?list=test&v=abc12345678'), 'abc12345678');
+assert.strictEqual(extractCanonicalId('https://youtu.be/abc12345678'), 'abc12345678');
+assert.strictEqual(extractCanonicalId('https://example.com/youtube.com/watch?v=abc12345678'), 'https://example.com/youtube.com/watch?v=abc12345678');
 
 const previousSocialBrowser = process.env.YTDLP_SOCIAL_COOKIES_FROM_BROWSER;
 const youtubeAuth = authArgs('https://youtu.be/abc12345678');
@@ -200,7 +203,7 @@ if (args.includes('--dump-json')) {
       return { ok: true, status: 200, text: async () => mockHtml };
     };
     const fallbackScan = await scanSource({ type: 'keyword', url: 'cats' }, ytDlp, 3);
-    assert(fallbackRequests.includes('www.bing.com'));
+    assert(fallbackRequests.some((host) => host === 'www.bing.com'));
     assert.deepStrictEqual(fallbackScan.items.map((item) => item.platform).sort(), Object.keys(urls).sort());
 
     global.fetch = async () => { throw new Error('offline fixture'); };
