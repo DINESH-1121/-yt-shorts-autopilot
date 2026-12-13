@@ -3,7 +3,6 @@ const express = require('express');
 const { google } = require('googleapis');
 const fs = require('fs');
 const path = require('path');
-const { execFile, spawn } = require('child_process');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -16,7 +15,12 @@ const { listFreeModels } = require('./lib/aiClient');
 const { getScheduleInfo, buildCronFromCadence, calculateNextOptimalPublishSlot, getNextAutoScheduleSlot } = require('./lib/cadence');
 const { ensureShortsFormat } = require('./lib/shortsFormatter');
 const { applyWatermarkInPlace } = require('./lib/watermark');
-const { authArgs, resetAuthArgsCache, describeError } = require('./lib/ytdlp');
+const {
+  downloadVideo: downloadSourceVideo,
+  fetchVideoMetadata,
+  isDownloadUrl,
+  resetAuthArgsCache,
+} = require('./lib/ytdlp');
 const { checkVideoQuality, heuristicQualityCheck } = require('./lib/qualityChecker');
 const { createBeatSyncedShort } = require('./lib/beatSyncTranscoder');
 const { applyVisualHookInPlace, generateHookText } = require('./lib/visualHook');
@@ -216,156 +220,8 @@ app.post('/api/auth/disconnect', (req, res) => {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-/**
- * Validate that a URL is a supported short-form video URL
- */
-function validateUrl(url) {
-  const patterns = [
-    /^https?:\/\/(www\.)?youtube\.com\/shorts\//,
-    /^https?:\/\/youtu\.be\//,
-    /^https?:\/\/(www\.)?youtube\.com\/watch\?/,
-    /^https?:\/\/(www\.)?instagram\.com\/(reel|reels|p)\//,
-    /^https?:\/\/(www\.)?instagram\.com\/stories\//,
-  ];
-  return patterns.some((p) => p.test(url));
-}
-
-/**
- * Download video using yt-dlp in a single optimized pass without compromising resolution or bitrate.
- * Returns { filePath, metadata }
- */
-function downloadVideo(url, onProgress, existingMetadata = null) {
-  return new Promise((resolve, reject) => {
-    const timestamp = Date.now();
-    const outputTemplate = path.join(DOWNLOADS_DIR, `${timestamp}_%(id)s.%(ext)s`);
-
-    const startDownload = (metadata) => {
-      onProgress?.('Downloading video in High Quality (1080p60 / 4K)...');
-
-      // Uncompromised studio stream selection: 1080p60 native Shorts resolution sorted by bitrate
-      const dlArgs = [
-        '--no-warnings',
-        '--newline',
-        ...authArgs(),
-        '--no-playlist',
-        '--no-live-from-start',
-        '--match-filter', '!is_live & !was_live & live_status =? "not_live"',
-        '--max-filesize', '250M', // Protect against runaway live recordings or full movies
-        // Do not cap by height: portrait 1080p is 1080x1920 and was being
-        // incorrectly downgraded to 608x1080 before the editor ever saw it.
-        '-f', 'bv*+ba/b',
-        '--format-sort', 'res,fps:60,vcodec:h264,br,size',
-        '--merge-output-format', 'mp4',
-        '-o', outputTemplate,
-        url,
-      ];
-
-      const dl = spawn(YT_DLP, dlArgs);
-      let dlStderr = '';
-
-      // 90-second download watchdog: aborts runaway downloads (e.g. infinite live streams)
-      const downloadTimer = setTimeout(() => {
-        try {
-          dl.kill('SIGKILL');
-          console.warn('[Downloader] ⏱️ Download timed out after 90s — aborting runaway stream.');
-        } catch {}
-      }, 90000);
-
-      dl.stdout.on('data', (data) => {
-        const line = data.toString().trim();
-        const match = line.match(/(\d+\.?\d*)%/);
-        if (match) {
-          onProgress?.(`Downloading: ${match[1]}%`);
-        }
-      });
-
-      dl.stderr.on('data', (data) => {
-        dlStderr += data.toString();
-      });
-
-      dl.on('error', (err) => {
-        clearTimeout(downloadTimer);
-        reject(new Error('Failed to spawn yt-dlp: ' + err.message));
-      });
-
-      dl.on('close', (code) => {
-        clearTimeout(downloadTimer);
-        if (code !== 0) {
-          console.error('yt-dlp download stderr:', dlStderr);
-          // Clean up any partial files
-          try {
-            fs.readdirSync(DOWNLOADS_DIR)
-              .filter(f => f.startsWith(`${timestamp}_`) && f.endsWith('.part'))
-              .forEach(f => fs.unlinkSync(path.join(DOWNLOADS_DIR, f)));
-          } catch {}
-          return reject(new Error('Download failed: ' + describeError(dlStderr || `exit code ${code}`)));
-        }
-
-        // Find the downloaded file
-        const possibleFiles = fs.readdirSync(DOWNLOADS_DIR)
-          .filter(f => f.startsWith(`${timestamp}_`) && !f.endsWith('.part'))
-          .map(f => path.join(DOWNLOADS_DIR, f));
-
-        if (possibleFiles.length === 0) {
-          // Fallback: look for any file with the video id
-          const fallbackFiles = fs.readdirSync(DOWNLOADS_DIR)
-            .filter(f => f.includes(metadata.id) && !f.endsWith('.part'))
-            .map(f => path.join(DOWNLOADS_DIR, f));
-
-          if (fallbackFiles.length === 0) {
-            return reject(new Error('Downloaded file not found on disk'));
-          }
-          return resolve({ filePath: fallbackFiles[0], metadata });
-        }
-
-        resolve({
-          filePath: possibleFiles[0],
-          metadata,
-        });
-      });
-    };
-
-    // If metadata was already provided (e.g. from AutoPilot scan), skip the extra network metadata call!
-    if (existingMetadata && existingMetadata.id) {
-      onProgress?.(`Found: "${existingMetadata.title || 'Video'}"`);
-      return startDownload(existingMetadata);
-    }
-
-    // Otherwise, fetch metadata quickly in single pass
-    const metaArgs = [
-      '--no-warnings',
-      '--skip-download',
-      ...authArgs(),
-      '--print', '%(title)s',
-      '--print', '%(id)s',
-      '--print', '%(ext)s',
-      '--print', '%(uploader)s',
-      '--print', '%(channel_url)s',
-      '--print', '%(description).300s',
-      '--no-playlist',
-      url,
-    ];
-
-    onProgress?.('Fetching video info (Highest Quality Stream)...');
-
-    execFile(YT_DLP, metaArgs, { timeout: 60000 }, (err, stdout, stderr) => {
-      if (err) {
-        console.error('yt-dlp meta error:', err.message, stderr);
-        return reject(new Error('Failed to fetch video info. Details: ' + describeError(stderr || err.message)));
-      }
-
-      const lines = stdout.trim().split('\n');
-      const title = lines[0] || 'Untitled';
-      const id = lines[1] || 'unknown';
-      const ext = lines[2] || 'mp4';
-      const uploader = lines[3] || 'Creator';
-      const channelUrl = lines[4] || '';
-      const description = lines.slice(5).join('\n') || '';
-
-      onProgress?.(`Found: "${title}" by ${uploader}`);
-      startDownload({ title, id, ext, uploader, channelUrl, description, sourceUrl: url });
-    });
-  });
+function downloadVideo(url, onProgress, existingMetadata) {
+  return downloadSourceVideo(YT_DLP, DOWNLOADS_DIR, url, onProgress, existingMetadata);
 }
 
 /**
@@ -527,8 +383,8 @@ app.get('/api/upload', async (req, res) => {
     sendEvent('error', { message: 'Missing URL. Please paste a video URL.' });
     return res.end();
   }
-  if (!validateUrl(url)) {
-    sendEvent('error', { message: 'Unsupported URL. Please provide a YouTube Shorts or Instagram Reels URL.' });
+  if (!isDownloadUrl(url)) {
+    sendEvent('error', { message: 'Unsupported URL. Paste a video link from Instagram, X (Twitter), Facebook, or YouTube.' });
     return res.end();
   }
   if (!oauth2Client.credentials?.access_token) {
@@ -558,6 +414,9 @@ app.get('/api/upload', async (req, res) => {
       sendEvent('progress', { message: msg });
     });
     downloadedFile = filePath;
+    if (isAlreadyUploaded(metadata.id) || isAlreadyUploaded(metadata.sourceUrl)) {
+      return sendEvent('error', { message: 'This video has already been processed.' });
+    }
 
     let finalTitle = title ? title.trim() : '';
     let finalDescription = description ? description.trim() : '';
@@ -698,7 +557,7 @@ app.get('/api/upload', async (req, res) => {
     // Final enhancement is last so text and branding stay sharp. Topaz replaces
     // the local FFmpeg pass when explicitly configured; a failed Topaz run falls
     // back to the existing local pass so publishing can continue.
-    if (config.enableTopazEnhancement === true) {
+    if (process.env.ALLOW_PAID_SERVICES === 'true' && config.enableTopazEnhancement === true) {
       try {
         await enhanceWithTopazInPlace(finalShortPath, {
           model: config.topazModel || 'auto',
@@ -738,6 +597,7 @@ app.get('/api/upload', async (req, res) => {
     addToHistory({
       id: metadata.id || url,
       sourceUrl: url,
+      resolvedSourceUrl: metadata.sourceUrl,
       sourceTitle: metadata.title,
       uploader: metadata.uploader,
       newVideoId: result.videoId,
@@ -811,6 +671,7 @@ app.get('/api/autopilot/config', (req, res) => {
   res.json({
     config,
     scheduleInfo,
+    paidServicesEnabled: process.env.ALLOW_PAID_SERVICES === 'true',
     isBusy: isBusy()
   });
 });
@@ -893,53 +754,33 @@ app.get('/api/autopilot/run', (req, res) => {
 // Preview AI title rewriting & 25-30 hashtags generation for a URL
 app.post('/api/ai/preview-metadata', async (req, res) => {
   const { url } = req.body;
-  if (!url || !validateUrl(url)) {
-    return res.status(400).json({ error: 'A valid YouTube Shorts or Instagram Reels URL is required' });
+  if (!url || !isDownloadUrl(url)) {
+    return res.status(400).json({ error: 'A video link from Instagram, X (Twitter), Facebook, or YouTube is required' });
   }
 
   require('dotenv').config({ override: true });
   invalidateConfigCache();
   resetAuthArgsCache();
 
-  const metaArgs = [
-    '--no-warnings',
-    '--skip-download',
-    ...authArgs(),
-    '--print', '%(title)s',
-    '--print', '%(uploader)s',
-    '--print', '%(description).300s',
-    '--no-playlist',
-    url
-  ];
+  let metadata;
+  try {
+    metadata = await fetchVideoMetadata(YT_DLP, url);
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to extract video details: ' + err.message });
+  }
 
-  execFile(YT_DLP, metaArgs, { timeout: 35000 }, async (err, stdout, stderr) => {
-    if (err) {
-      return res.status(500).json({ error: 'Failed to extract video details: ' + describeError(stderr || err.message) });
-    }
-
-    const lines = stdout.trim().split('\n');
-    const originalTitle = lines[0] || 'Viral Video';
-    const uploader = lines[1] || 'Creator';
-    const originalDesc = lines.slice(2).join('\n') || '';
-
-    const config = getConfig();
-    try {
-      const enhanced = await rewriteSingleVideoMetadata(
-        { title: originalTitle, uploader, description: originalDesc },
-        null, // gateway needs no API key; free-model chain includes automatic fallbacks
-        normalizeModelName(config.geminiModel || 'opencode/glm-5.3-flash-free')
-      );
-
-      res.json({
-        ok: true,
-        originalTitle,
-        optimizedTitle: enhanced.optimizedTitle,
-        optimizedDescription: enhanced.optimizedDescription
-      });
-    } catch (aiErr) {
-      res.status(500).json({ error: 'AI generation error: ' + aiErr.message });
-    }
-  });
+  const config = getConfig();
+  try {
+    const enhanced = await rewriteSingleVideoMetadata(metadata, null, normalizeModelName(config.geminiModel));
+    res.json({
+      ok: true,
+      originalTitle: metadata.title,
+      optimizedTitle: enhanced.optimizedTitle,
+      optimizedDescription: enhanced.optimizedDescription
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'AI generation error: ' + err.message });
+  }
 });
 
 // Quality Check Preview endpoint
@@ -947,6 +788,10 @@ app.post('/api/quality/check', async (req, res) => {
   const { url, title, description, uploader } = req.body;
   const config = getConfig();
   const modelToUse = normalizeModelName(config.geminiModel || 'opencode/nemotron-3.5-super-vl-free');
+
+  if (url && !isDownloadUrl(url)) {
+    return res.status(400).json({ error: 'Unsupported video URL.' });
+  }
 
   if (!url && !title) {
     return res.status(400).json({ error: 'Either url or title is required for quality check' });
@@ -956,40 +801,19 @@ app.post('/api/quality/check', async (req, res) => {
     let checkTitle = title || '';
     let checkDesc = description || '';
     let checkUploader = uploader || '';
-    let videoFilePath = null;
 
-    if (url && validateUrl(url)) {
-      // Extract metadata via yt-dlp
-      const meta = await new Promise((resolve) => {
-        execFile(YT_DLP, [
-          '--no-warnings',
-          '--skip-download',
-          ...authArgs(),
-          '--print', '%(title)s',
-          '--print', '%(uploader)s',
-          '--print', '%(description).300s',
-          '--no-playlist',
-          url
-        ], { timeout: 30000 }, (err, stdout) => {
-          if (err || !stdout) return resolve(null);
-          const lines = stdout.trim().split('\n');
-          resolve({
-            title: lines[0] || '',
-            uploader: lines[1] || '',
-            description: lines.slice(2).join('\n') || ''
-          });
-        });
-      });
-
-      if (meta) {
-        if (!checkTitle) checkTitle = meta.title;
-        if (!checkUploader) checkUploader = meta.uploader;
-        if (!checkDesc) checkDesc = meta.description;
+    if (url && isDownloadUrl(url)) {
+      try {
+        const meta = await fetchVideoMetadata(YT_DLP, url, 30000);
+        checkTitle ||= meta.title;
+        checkDesc ||= meta.description;
+        checkUploader ||= meta.uploader;
+      } catch (err) {
+        if (!title) throw err;
       }
     }
 
     const checkResult = await checkVideoQuality({
-      videoPath: videoFilePath || '',
       metadata: {
         title: checkTitle,
         description: checkDesc,
