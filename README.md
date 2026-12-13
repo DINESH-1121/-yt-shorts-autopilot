@@ -39,9 +39,8 @@ An enterprise-grade, fully autonomous YouTube Shorts curation, formatting, and p
   * **Zero Viewer Cannibalization**: Uploads are held safely in **Private** on YouTube servers and automatically scheduled to go **Public exactly 8 hours apart** from the previous video.
   * **Batch-Proof Staggering**: If multiple shorts are downloaded in rapid succession (e.g., 5 videos in 5 minutes), the queue assigns sequential slots ($T + 8\text{h}$, $T + 16\text{h}$, $T + 24\text{h}$, etc.) with natural $\pm 2$ minute micro-jitter to prevent robotic timing signatures.
   * **Offline Fire-and-Forget**: YouTube processes full 1080p encoding, auto-captions, and Content ID checks in advance; your local machine can power off immediately after upload while YouTube's cloud flips each video to Public on schedule.
-* **📊 Algorithmic Cadence & Daily Quota Guard**:
-  * Enforces an optimal posting cadence of **3 Shorts per day (every 8 hours)**, spacing uploads evenly across peak viewer traffic windows.
-  * Built-in daily quota tracking in `lib/store.js` prevents excessive bursts that could trigger spam flags or algorithmic shadowbans.
+* **📊 Posting Cadence**:
+  * AutoPilot runs on the selected schedule. YouTube enforces the API project quota and the channel upload limit.
   * Scanner sweet-spot filter (`12s–58s`) automatically skips clips that are too short to hook or exceed YouTube's 60s Shorts threshold.
 * **🛡️ Dual-Rule AI Quality & Safety Guard**:
   * **Rule 1 (AI Slop Detection)**: Rejects 100% synthetic hallucinations (Sora, Runway, Kling, Pika loops) and low-effort robotic brainrot, while approving authentic gameplay, cinema edits, and anime clips.
@@ -83,7 +82,7 @@ An enterprise-grade, fully autonomous YouTube Shorts curation, formatting, and p
 5. **Hardware Transcoding & Hash Evasion**: Transcodes to 9:16 vertical format with ambient blur, color shift, 1.03x speed shift, and EBU R128 (-14 LUFS) loudness normalization in seamless looping mode.
 6. **Dynamic Visual Hook**: Overlays a frosted-glass visual hook banner during 0.0s–2.5s in the upper third (`y=0.16`).
 7. **Animated Pirata One Watermark**: Renders a glowing cursor-reveal and wipe watermark overlay featuring `Pirata One` gothic typography at `y=0.82`.
-8. **Publishing & 8-Hour Auto-Schedule Queue**: Streams the finalized Short to YouTube API v3 with optimized titles and 25–30 niche hashtags, automatically assigning a `status.publishAt` slot spaced strictly 8 hours from the previous video while holding it in Private, updating the daily quota tracker (up to ~6 uploads/day limit).
+8. **Publishing & Auto-Schedule Queue**: Streams the finalized Short to the YouTube API. Scheduled uploads stay private until their `status.publishAt` time.
 
 ---
 

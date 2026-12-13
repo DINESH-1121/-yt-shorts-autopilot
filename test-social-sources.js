@@ -260,12 +260,16 @@ async function testScheduledDiscovery(ytDlp, directory, urls) {
     privacy: 'private',
     enableVisualHook: false,
     enableLocalEnhancement: false,
+    maxDailyUploads: 1,
   };
-  const entries = [];
+  const entries = [{
+    id: 'previousUploadFixture',
+    status: 'uploaded',
+    uploadedAt: new Date().toISOString(),
+  }];
   const store = require('./lib/store');
   store.getConfig = () => config;
   store.getHistory = () => entries;
-  store.isDailyQuotaReached = () => ({ reached: false });
   store.addToHistory = (entry) => entries.push(entry);
 
   const cron = require('node-cron');
@@ -299,8 +303,8 @@ async function testScheduledDiscovery(ytDlp, directory, urls) {
     return mockExaResponse(options, urls, true);
   };
 
-  const { setupScheduler } = require('./lib/autopilot');
-  setupScheduler({
+  const { runAutoPilotCycle, setupScheduler } = require('./lib/autopilot');
+  const dependencies = {
     ytDlpPath: ytDlp,
     oauth2Client: { credentials: { access_token: 'fixture-token' } },
     downloadFn: (url, onProgress, item) => downloadVideo(ytDlp, directory, url, onProgress, item),
@@ -313,14 +317,27 @@ async function testScheduledDiscovery(ytDlp, directory, urls) {
         privacy: metadata.privacy,
       };
     },
-  });
+  };
+  setupScheduler(dependencies);
 
   assert.equal(typeof runScheduledCycle, 'function');
   await runScheduledCycle();
   assert(requests.some((query) => /gaming|gameplay|speedrun|esports|Minecraft/i.test(query)));
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].status, 'uploaded');
-  assert.equal(entries[0].newVideoId, 'scheduledFixture');
+  assert.equal(entries.length, 2);
+  assert.equal(entries[1].status, 'uploaded');
+  assert.equal(entries[1].newVideoId, 'scheduledFixture');
+
+  const rejected = await runAutoPilotCycle({
+    ...dependencies,
+    uploadFn: async () => {
+      throw Object.assign(new Error('YouTube rejected the upload because the channel reached its upload limit.'), {
+        youtubeUploadLimit: 'channel',
+      });
+    },
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.youtubeUploadLimit, 'channel');
+  assert.equal(entries.length, 2);
 }
 
 testFetchAndDownload()

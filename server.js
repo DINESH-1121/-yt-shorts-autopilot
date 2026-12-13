@@ -8,7 +8,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // ── Auto-Pilot Modules ──────────────────────────────────────────────────
-const { getConfig, saveConfig, getHistory, isAlreadyUploaded, addToHistory, invalidateConfigCache, isDailyQuotaReached } = require('./lib/store');
+const { getConfig, saveConfig, getHistory, isAlreadyUploaded, addToHistory, invalidateConfigCache } = require('./lib/store');
 const { runAutoPilotCycle, setupScheduler, getRecentLogs, isBusy, clearCandidatePool } = require('./lib/autopilot');
 const { rewriteSingleVideoMetadata, normalizeModelName } = require('./lib/aiEngine');
 const { listFreeModels } = require('./lib/aiClient');
@@ -331,22 +331,20 @@ async function uploadToYouTube(filePath, metadata, onProgress) {
       };
     } catch (err) {
       const msg = (err.message || '').toLowerCase();
-      const errors = err.errors || [];
-      const reasons = errors.map(e => (e.reason || '').toLowerCase());
-      const isQuota = (
-        reasons.includes('quotaexceeded') ||
-        reasons.includes('uploadlimitexceeded') ||
-        reasons.includes('dailyuploadlimitexceeded') ||
-        msg.includes('quotaexceeded') ||
-        msg.includes('upload limit exceeded') ||
-        msg.includes('daily upload limit exceeded') ||
-        (err.code === 403 && msg.includes('quota'))
-      );
-      if (isQuota) {
-        const quotaErr = new Error('Daily YouTube API upload quota reached (10,000 units / ~6 uploads per day). YouTube resets daily quota at midnight Pacific Time (PT).');
-        quotaErr.isQuotaExceeded = true;
-        quotaErr.code = 403;
-        throw quotaErr;
+      const errors = [err.errors, err.response?.data?.error?.errors].filter(Array.isArray).flat();
+      const reasons = errors.map((item) => String(item?.reason || '').toLowerCase());
+      if (reasons.some((reason) => reason === 'uploadlimitexceeded' || reason === 'dailyuploadlimitexceeded')
+        || /upload\s*limit\s*exceeded|exceeded the number of videos/.test(msg)) {
+        const channelLimit = new Error('YouTube rejected the upload because the channel reached its upload limit.');
+        channelLimit.youtubeUploadLimit = 'channel';
+        throw channelLimit;
+      }
+      if (reasons.some((reason) => reason === 'quotaexceeded' || reason === 'dailylimitexceeded')
+        || msg.includes('quotaexceeded')
+        || (Number(err.code || err.response?.status) === 403 && msg.includes('quota'))) {
+        const apiQuota = new Error('YouTube rejected the upload because the API project reached its quota.');
+        apiQuota.youtubeUploadLimit = 'api';
+        throw apiQuota;
       }
       throw err;
     }
@@ -395,13 +393,6 @@ app.get('/api/upload', async (req, res) => {
   // Duplicate upload check
   if (isAlreadyUploaded(url)) {
     sendEvent('error', { message: 'This video has already been uploaded previously. Skipping duplicate upload.' });
-    return res.end();
-  }
-
-  // Daily API Quota Budget Guard
-  const quotaStatus = isDailyQuotaReached();
-  if (quotaStatus.reached) {
-    sendEvent('error', { message: `🛑 Daily YouTube API upload quota limit reached (${quotaStatus.count}/${quotaStatus.limit} uploads today). Uploads will resume after midnight Pacific Time (PT).` });
     return res.end();
   }
 
@@ -624,13 +615,7 @@ app.get('/api/upload', async (req, res) => {
     });
   } catch (err) {
     console.error('Upload pipeline error:', err);
-    if (err.isQuotaExceeded || String(err.message).includes('quota')) {
-      sendEvent('error', {
-        message: '🛑 YouTube Daily Upload Quota Exceeded (10,000 units / ~6 uploads per day). YouTube quota resets daily at midnight Pacific Time (PT).'
-      });
-    } else {
-      sendEvent('error', { message: err.message || 'An unexpected error occurred.' });
-    }
+    sendEvent('error', { message: err.message || 'An unexpected error occurred.' });
   } finally {
     // Clean up downloaded file
     if (downloadedFile && fs.existsSync(downloadedFile)) {
