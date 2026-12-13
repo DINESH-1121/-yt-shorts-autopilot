@@ -26,7 +26,6 @@
         <div>
           <div class="brand-title-row">
             <h1>Shorts Studio</h1>
-            <span class="pro-tag" title="Powered by Google Gemini Pro">PRO AI</span>
           </div>
           <span class="sub-badge">Gaming &amp; Tech Automated Studio</span>
         </div>
@@ -127,11 +126,11 @@
         <div id="upload-form" class="card card-elevated">
           <div class="card-header">
             <h2>Instant YouTube Shorts Uploader</h2>
-            <p class="subtitle">Paste any clip from YouTube Shorts, Instagram Reels, TikTok, or Reddit — auto-converts to strict 9:16 Shorts format (&le;60s)</p>
+            <p class="subtitle">Turn videos from Instagram, X, Facebook, or YouTube into 9:16 Shorts.</p>
           </div>
 
           <div class="form-group">
-            <label for="video-url">Short / Reel Link (Any Platform)</label>
+            <label for="video-url">Video link</label>
             <div class="input-with-icon">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
@@ -140,7 +139,7 @@
               <input
                 type="url"
                 id="video-url"
-                placeholder="YouTube Short, Instagram Reel, TikTok, or Reddit clip URL..."
+                placeholder="Paste an Instagram, X, Facebook, or YouTube video link"
                 autocomplete="off"
                 required
               />
@@ -345,11 +344,8 @@
         <div class="card card-elevated card-featured">
           <div class="flex-between">
             <div>
-              <div class="badge-row">
-                <h2>Autonomous AI Studio</h2>
-                <span class="pro-tag">PRO TIER</span>
-              </div>
-              <p class="subtitle">Google Gemini Pro analyzes, curates, and automatically publishes top gaming &amp; tech shorts on your schedule</p>
+              <h2>Autonomous AI Studio</h2>
+              <p class="subtitle">Find videos on Instagram, X, and Facebook and publish them to YouTube on your schedule.</p>
             </div>
             <div class="switch-container">
               <label class="switch" for="autopilot-toggle">
@@ -364,7 +360,7 @@
             <button id="btn-run-autopilot" class="btn btn-accent" onclick="runAutoPilotNow()" aria-label="Run autonomous curation cycle immediately">
               <span class="btn-text">⚡ Run Auto-Pilot Now</span>
               <span class="btn-loading hidden" aria-hidden="true">
-                <span class="spinner"></span> Gemini Pro Evaluating Candidates...
+                <span class="spinner"></span> Running AutoPilot...
               </span>
             </button>
           </div>
@@ -392,7 +388,7 @@
           <div class="mt-md">
             <div class="form-group">
               <label for="auto-model">Preferred AI Model (auto-fallbacks to other free models if unavailable)</label>
-              <select id="auto-model" onchange="updateSettings()">
+              <select id="auto-model" onchange="updateSettings(this)">
                 <option value="opencode/glm-5.3-flash-free">Loading free models…</option>
               </select>
               <small id="ai-model-note" class="subtitle">Models are discovered automatically from the OpenCode service.</small>
@@ -411,7 +407,7 @@
           <div class="grid-2">
             <div class="form-group">
               <label for="auto-niche">Content Strategy</label>
-              <select id="auto-niche" onchange="updateSettings()">
+              <select id="auto-niche" onchange="updateSettings(this)">
                 <option value="smart_mix">🎮 70% Worldwide Gaming + 30% Tech Innovations</option>
                 <option value="gaming">🎮 Worldwide Gaming Only (GTA 6, Clutches, Gameplay, Glitches)</option>
                 <option value="awaited_launches">🚀 Most Awaited Game Launches (GTA 6, PS5 Pro, Teasers)</option>
@@ -421,7 +417,7 @@
 
             <div class="form-group">
               <label for="auto-privacy">Publish Privacy</label>
-              <select id="auto-privacy" onchange="updateSettings()">
+              <select id="auto-privacy" onchange="updateSettings(this)">
                 <option value="scheduled">⚡ Auto-Schedule (Held Private, Every 8 Hours Apart)</option>
                 <option value="private">Private (Recommended for Review)</option>
                 <option value="unlisted">Unlisted</option>
@@ -432,14 +428,14 @@
 
           <div class="form-group mt-sm">
             <label class="checkbox-container" for="auto-trending">
-              <input type="checkbox" id="auto-trending" checked onchange="updateSettings()" />
-              <span>⚡ Auto-Discover Trending Worldwide Gaming Topics via Gemini AI</span>
+              <input type="checkbox" id="auto-trending" checked onchange="updateSettings(this)" />
+              <span>Automatically find videos on Instagram, X, and Facebook</span>
             </label>
           </div>
         </div>
 
         <!-- Topaz Video AI Neural Finishing Studio -->
-        <div class="card" id="topaz-card">
+        <div class="card hidden" id="topaz-card">
           <div class="card-header">
             <div class="flex-between">
               <div>
@@ -690,13 +686,13 @@
 
           <div class="add-source-form">
             <select id="new-source-type" aria-label="Source Type">
-              <option value="keyword">Topic / Search Query</option>
-              <option value="channel">YouTube Channel URL</option>
+              <option value="keyword">Topic / Search Query (X, Instagram, Facebook)</option>
+              <option value="channel">Video or channel URL</option>
             </select>
             <input
               type="text"
               id="new-source-url"
-              placeholder="e.g. 'Anime edits' or 'GTA 6' or https://youtube.com/@Channel/shorts"
+              placeholder="e.g. 'Anime edits' or 'Loki' or https://www.instagram.com/reel/…"
               aria-label="Source URL or Keyword"
             />
             <div class="source-pct-input-wrap">
